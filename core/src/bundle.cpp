@@ -4,6 +4,7 @@
 #include <opencv2/calib3d.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <map>
 #include <numeric>
@@ -535,6 +536,71 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
         }
         if (!changed) break;
     }
+        // Outlier rejection can split the graph: photos that only remain
+        // connected to each other have no link to the paper's frame and float
+        // freely. Keep the largest connected component and drop photos with
+        // implausible poses.
+        {
+            std::vector<int> cid(n, -1);
+            int best = -1, bestN = 0;
+            for (int s0 = 0; s0 < n; ++s0) {
+                if (!A.images[s0].used || cid[s0] >= 0) continue;
+                std::vector<int> st{s0};
+                cid[s0] = s0;
+                int cnt = 0;
+                while (!st.empty()) {
+                    int u = st.back();
+                    st.pop_back();
+                    ++cnt;
+                    for (const auto& pm : pairs) {
+                        if (!pm.active) continue;
+                        int v = pm.i == u ? pm.j : pm.j == u ? pm.i : -1;
+                        if (v >= 0 && A.images[v].used && cid[v] < 0) {
+                            cid[v] = s0;
+                            st.push_back(v);
+                        }
+                    }
+                }
+                if (cnt > bestN || (cnt == bestN && cid[ref] == s0)) {
+                    bestN = cnt;
+                    best = s0;
+                }
+            }
+            std::vector<double> hs;
+            for (int i = 0; i < n; ++i)
+                if (A.images[i].used && cid[i] == best) {
+                    cv::Matx33d R = A.images[i].R();
+                    hs.push_back((R.t() * A.images[i].t)[2]);  // camera height above the plane
+                }
+            std::nth_element(hs.begin(), hs.begin() + hs.size() / 2, hs.end());
+            const double hMed = hs.empty() ? 1 : hs[hs.size() / 2];
+            for (int i = 0; i < n; ++i) {
+                if (!A.images[i].used) continue;
+                cv::Matx33d R = A.images[i].R();
+                double h = (R.t() * A.images[i].t)[2];
+                double tilt = std::acos(std::min(1.0, std::abs(R(2, 2)))) * 180 / CV_PI;
+                bool bad = cid[i] != best || tilt > 50 || h < 0.35 * hMed || h > 3 * hMed || R(2, 2) < 0;
+                if (!bad) continue;
+                A.images[i].used = false;
+                for (auto& pm : pairs)
+                    if (pm.i == i || pm.j == i) pm.active = false;
+                A.warnings.push_back("Photo " + std::to_string(i + 1) +
+                                     " did not fit consistently and was skipped.");
+            }
+        }
+        if (debugEnabled()) {
+            for (int i = 0; i < n; ++i) {
+                if (!A.images[i].used) continue;
+                int nm = 0;
+                for (auto& pm : pairs)
+                    if (pm.active && (pm.i == i || pm.j == i))
+                        for (char b : pm.ba) nm += b;
+                cv::Matx33d R = A.images[i].R();
+                cv::Vec3d C = -(R.t() * A.images[i].t);
+                double tilt = std::acos(std::min(1.0, std::abs(R(2, 2)))) * 180 / CV_PI;
+                fprintf(stderr, "pass %d img %d matches %d tilt %.1f height %.3f\n", pass, i, nm, tilt, -C[2]);
+            }
+        }
     }
     if (opt.estimateRelief) solveHeight(A, pairs);
 
