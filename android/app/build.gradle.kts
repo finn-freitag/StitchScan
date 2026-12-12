@@ -68,7 +68,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
 
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        jniLibs {
+            useLegacyPackaging = false
+            pickFirsts += "lib/*/libc++_shared.so"
+        }
     }
 }
 
@@ -85,6 +88,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
 
     val camerax = "1.4.1"
     implementation("androidx.camera:camera-core:$camerax")
