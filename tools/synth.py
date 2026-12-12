@@ -98,6 +98,7 @@ def main():
     ap.add_argument("--doc-w", type=float, default=0.8)
     ap.add_argument("--doc-h", type=float, default=0.6)
     ap.add_argument("--tilt", type=float, default=8.0, help="max tilt in degrees")
+    ap.add_argument("--focal-err", type=float, default=0.02, help="true focal vs. EXIF focal (relative)")
     ap.add_argument("--waves", type=float, default=0.0, help="paper wave amplitude in mm")
     ap.add_argument("--k1", type=float, default=-0.06)
     ap.add_argument("--k2", type=float, default=0.03)
@@ -139,7 +140,7 @@ def main():
         return g * sh
 
     sw_px, sh_px = (int(v) for v in args.sensor.split("x"))
-    f = 26.0 / 43.2666 * math.hypot(sw_px, sh_px)
+    f = 26.0 * (1 + args.focal_err) / 43.2666 * math.hypot(sw_px, sh_px)  # EXIF says 26 mm
     cxp, cyp = (sw_px - 1) / 2, (sh_px - 1) / 2
     foot_w = 0.32
     dist = foot_w * f / sw_px

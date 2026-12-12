@@ -6,6 +6,8 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <set>
@@ -229,7 +231,8 @@ static float median(std::vector<float>& v) {
 static std::vector<char> localConsistency(const std::vector<cv::Point2f>& pa,
                                           const std::vector<cv::Point2f>& pb,
                                           const cv::Matx33d& H, int w, int h, double maxRes,
-                                          double tol, ResidualField& field) {
+                                          double tol, ResidualField& field,
+                                          const cv::Mat* fallback = nullptr) {
     const size_t n = pa.size();
     std::vector<cv::Point2f> r(n);
     std::vector<char> ok(n, 0);
@@ -266,7 +269,12 @@ static std::vector<char> localConsistency(const std::vector<cv::Point2f>& pa,
                         xs.push_back(r[m].x);
                         ys.push_back(r[m].y);
                     }
-            if (xs.size() < 4) continue;
+            if (xs.size() < 4) {
+                // too sparse for a local check: trust the global robust fit
+                next[k] = fallback && !fallback->empty() && fallback->at<uchar>((int)k) &&
+                          std::hypot(r[k].x, r[k].y) < maxRes;
+                continue;
+            }
             float mx = median(xs), my = median(ys);
             next[k] = std::hypot(r[k].x - mx, r[k].y - my) < tol && std::hypot(r[k].x, r[k].y) < maxRes;
         }
@@ -401,9 +409,12 @@ std::vector<PairMatch> matchImages(const std::vector<RegImage>& regs,
         if (!sanePolygon(H, A.width, A.height, B.width, B.height)) continue;
         ResidualField field;
         std::vector<char> cok = localConsistency(a, b, H, A.width, A.height, maxRes,
-                                                 3.0 * std::max(A.coarseScale, B.coarseScale), field);
+                                                 3.0 * std::max(A.coarseScale, B.coarseScale), field, &mask);
         int cin = (int)std::count(cok.begin(), cok.end(), 1);
-        if (cin < 15 || cin < 0.06 * a.size()) continue;
+        if (getenv("SS_DEBUG"))
+            fprintf(stderr, "pair %d-%d: raw %zu magsac %d local %d\n", i, j, a.size(),
+                    cv::countNonZero(mask), cin);
+        if (cin < 12 || cin < 0.06 * a.size()) continue;
 
         // 2) fine: guided matching around the (parallax corrected) prediction
         std::vector<cv::Point2f> fa, fb;

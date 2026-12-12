@@ -269,6 +269,19 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
     };
 
     const double huber = 2.0;
+    // Priors: a flat scene barely constrains focal length and distortion
+    // (focal/distance ambiguity), so non-flat paper would otherwise drag them
+    // anywhere. The prior is scaled with the number of matches so it keeps its
+    // strength: a deviation of sigF costs about 1 px^2 per match.
+    const double sigF = 0.04, sigK = 0.1;
+    auto priorWeight = [&]() {
+        double m = 0;
+        for (const auto& pm : pairs)
+            if (pm.active)
+                for (char b : pm.ba) m += b;
+        return std::max(m, 50.0);
+    };
+    double pw = priorWeight();
     const double epsR = 1e-7, epsT = 1e-7;
 
     // cost with current params; also returns per-pair stats if requested
@@ -295,13 +308,15 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
         }
         for (int g = 0; g < G; ++g) {
             const auto& gr = A.groups[g];
-            double rf = (gr.K.f - gr.f0) / (0.05 * gr.f0);
-            c += rf * rf + (gr.K.k1 / 0.1) * (gr.K.k1 / 0.1) + (gr.K.k2 / 0.1) * (gr.K.k2 / 0.1);
+            double rf = (gr.K.f - gr.f0) / (sigF * gr.f0);
+            c += pw * (rf * rf + (gr.K.k1 / sigK) * (gr.K.k1 / sigK) +
+                       (gr.K.k2 / sigK) * (gr.K.k2 / sigK));
         }
         return c;
     };
 
     auto runLM = [&](int maxIter, double pa, double pb) -> bool {
+        pw = priorWeight();
         std::vector<double> x = getParams();
         double cost = totalCost();
         double lambda = 1e-3;
@@ -413,14 +428,15 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
                 const auto& gr = A.groups[g];
                 int fi = grpIdx[g];
                 if (!fixed[fi]) {
-                    double s = 1 / (0.05 * gr.f0);
-                    JtJ.at<double>(fi, fi) += s * s;
-                    Jtr.at<double>(fi) += s * s * (gr.K.f - gr.f0);
+                    double s = pw / ((sigF * gr.f0) * (sigF * gr.f0));
+                    JtJ.at<double>(fi, fi) += s;
+                    Jtr.at<double>(fi) += s * (gr.K.f - gr.f0);
                 }
                 for (int k = 1; k < 3; ++k)
                     if (!fixed[fi + k]) {
-                        JtJ.at<double>(fi + k, fi + k) += 100;
-                        Jtr.at<double>(fi + k) += 100 * (k == 1 ? gr.K.k1 : gr.K.k2);
+                        double s = pw / (sigK * sigK);
+                        JtJ.at<double>(fi + k, fi + k) += s;
+                        Jtr.at<double>(fi + k) += s * (k == 1 ? gr.K.k1 : gr.K.k2);
                     }
             }
             for (int p = 0; p < P; ++p)
