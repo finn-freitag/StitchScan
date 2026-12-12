@@ -9,7 +9,10 @@ endif()
 
 option(STITCHSCAN_BUILD_CLI "Build the command line tool" ON)
 
-if(NOT TARGET OpenCV::opencv_jni_shared)
+# Android: OpenCV comes from the AAR via prefab as one library (OpenCV::opencv_java4)
+if(TARGET OpenCV::opencv_java4)
+  set(STITCHSCAN_OPENCV_TARGET OpenCV::opencv_java4)
+else()
   find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d calib3d flann)
 endif()
 
@@ -17,8 +20,8 @@ add_library(stitchscan_core STATIC
   src/analyze.cpp src/bundle.cpp src/height.cpp src/io.cpp src/layout.cpp src/mesh.cpp
   src/photometric.cpp src/registration.cpp src/render.cpp src/tracker.cpp)
 target_include_directories(stitchscan_core PUBLIC include)
-if(TARGET OpenCV::opencv_jni_shared)
-  target_link_libraries(stitchscan_core PUBLIC OpenCV::opencv_jni_shared)
+if(STITCHSCAN_OPENCV_TARGET)
+  target_link_libraries(stitchscan_core PUBLIC ${STITCHSCAN_OPENCV_TARGET})
 else()
   target_include_directories(stitchscan_core PUBLIC ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(stitchscan_core PUBLIC ${OpenCV_LIBS})
