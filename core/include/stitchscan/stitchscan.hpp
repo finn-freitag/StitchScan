@@ -28,6 +28,7 @@ struct InputImage {
     int gridRow = -1;        // capture grid position, -1 = unknown
     int gridCol = -1;
     int sequence = -1;       // capture order, -1 = unknown
+    double focusDistanceM = 0;  // calibrated focus distance in meters (Camera2), 0 = unknown
 };
 
 struct AnalyzeOptions {
@@ -60,6 +61,9 @@ struct RenderOptions {
     size_t cacheBytes = 512ull << 20;  // source image cache budget
     bool sharpen = true;               // mild unsharp mask (scan look only)
     int threads = 0;
+    // Physical scale override: known width of the output (after rotation) in
+    // millimeters. 0 = use the estimate from focus distances (if any).
+    double knownWidthMM = 0;
 };
 
 struct AnalyzeResult {
@@ -72,6 +76,7 @@ struct AnalyzeResult {
     double focalPx = 0, k1 = 0, k2 = 0;
     bool documentFound = false;
     int nativeWidth = 0, nativeHeight = 0;  // output size at scale 1.0
+    double widthMM = 0, heightMM = 0;       // physical size of the output, 0 = unknown
 };
 
 struct RenderResult {
@@ -79,6 +84,7 @@ struct RenderResult {
     std::string error;
     int width = 0, height = 0;
     double pixelsPerUnit = 0;          // output pixels per plane unit
+    double dpi = 0;                    // physical resolution, 0 = unknown scale
 };
 
 AnalyzeResult analyze(const std::vector<InputImage>& images, const AnalyzeOptions& opt,

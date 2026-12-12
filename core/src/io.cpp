@@ -41,7 +41,7 @@ bool saveAlignment(const Alignment& a, const std::string& path) {
     fs << "layout" << "{" << "ox" << L.origin.x << "oy" << L.origin.y << "theta" << L.theta
        << "width" << L.width << "height" << L.height << "fox" << L.fullOrigin.x << "foy"
        << L.fullOrigin.y << "fullWidth" << L.fullWidth << "fullHeight" << L.fullHeight
-       << "documentFound" << (int)L.documentFound << "nativePPU" << L.nativePPU << "}";
+       << "documentFound" << (int)L.documentFound << "nativePPU" << L.nativePPU << "metersPerUnit" << L.metersPerUnit << "}";
     const Illumination& I = a.illum;
     fs << "illum" << "{" << "valid" << (int)I.valid << "gx" << I.gridOrigin.x << "gy"
        << I.gridOrigin.y << "cell" << I.cell << "paper" << cv::Mat(I.paper) << "black"
@@ -117,6 +117,7 @@ bool loadAlignment(Alignment& a, const std::string& path) {
     a.layout.fullHeight = (double)L["fullHeight"];
     a.layout.documentFound = (int)L["documentFound"] != 0;
     a.layout.nativePPU = (double)L["nativePPU"];
+    if (!L["metersPerUnit"].empty()) a.layout.metersPerUnit = (double)L["metersPerUnit"];
     cv::FileNode I = fs["illum"];
     a.illum.valid = (int)I["valid"] != 0;
     a.illum.gridOrigin = {(double)I["gx"], (double)I["gy"]};

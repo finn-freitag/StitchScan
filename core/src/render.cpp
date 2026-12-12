@@ -518,6 +518,13 @@ RenderResult render(const std::string& alignmentPath, const RenderOptions& opt,
     res.width = F.width;
     res.height = F.height;
     res.pixelsPerUnit = ppu;
+    double mpu = opt.knownWidthMM > 0 ? opt.knownWidthMM / 1000.0 / pw : L.metersPerUnit;
+    if (mpu > 0) res.dpi = ppu / mpu * 0.0254;
+    // never allocate absurd outputs (a broken alignment must not take the device down)
+    if (double(F.width) * F.height > 2.5e9) {
+        res.error = "The output would be too large. Please lower the output size.";
+        return res;
+    }
 
     cv::Mat out;
     try {

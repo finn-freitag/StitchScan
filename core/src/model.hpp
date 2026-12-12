@@ -151,6 +151,7 @@ struct Layout {
     double fullWidth = 0, fullHeight = 0;
     bool documentFound = false;
     double nativePPU = 1;                  // output pixels per plane unit at scale 1
+    double metersPerUnit = 0;              // physical scale estimate, 0 = unknown
 };
 
 struct Illumination {

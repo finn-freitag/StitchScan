@@ -165,6 +165,7 @@ def main():
     phone_shadow = 1 - 0.25 * args.light * np.exp(-((uu - cxp) ** 2 + (vv - sh_px * 0.95) ** 2) / (2 * (0.3 * sh_px) ** 2))
     lamp = np.array([0.55, 0.2, -1.4])
     manifest = {"images": []}
+    frng = np.random.default_rng(args.seed + 99)  # focus distance noise (separate stream)
     seq = 0
     for r in range(rows):
         cs = range(cols) if r % 2 == 0 else range(cols - 1, -1, -1)
@@ -205,8 +206,11 @@ def main():
             out = (lin_to_srgb(img) * 255 + 0.5).astype(np.uint8)
             name = f"img_{seq:02d}.jpg"
             cv2.imwrite(os.path.join(args.out, name), out, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            dc = np.array([0.0, 0.0, 1.0]) @ R  # optical axis in world
+            fd = (-C[2] / dc[2]) * np.linalg.norm(dc) * (1 + frng.normal(0, 0.03))
             manifest["images"].append({"path": os.path.abspath(os.path.join(args.out, name)),
-                                       "focal35": 26.0, "row": r, "col": c, "seq": seq})
+                                       "focal35": 26.0, "row": r, "col": c, "seq": seq,
+                                       "focusDistance": round(float(fd), 4)})
             print(f"shot {seq} r{r} c{c}", flush=True)
             seq += 1
     with open(os.path.join(args.out, "manifest.json"), "w") as fh:

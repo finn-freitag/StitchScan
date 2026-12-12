@@ -3,7 +3,7 @@
 //   stitchscan-cli analyze --manifest m.json --alignment a.json [--preview p.jpg]
 //   stitchscan-cli render  --alignment a.json --out result.jpg [--mode true|scan]
 //                          [--scale 1] [--max-mp 0] [--rotate 0] [--no-crop]
-//                          [--quality 93] [--preview p.jpg] [--cache-mb 2048]
+//                          [--quality 93] [--preview p.jpg] [--cache-mb 2048] [--width-mm W]
 //
 // Progress lines: "PROGRESS <0..1> <stage>"; last line: "RESULT <json>".
 #include <opencv2/core.hpp>
@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
             if (!n["row"].empty()) im.gridRow = (int)n["row"];
             if (!n["col"].empty()) im.gridCol = (int)n["col"];
             if (!n["seq"].empty()) im.sequence = (int)n["seq"];
+            if (!n["focusDistance"].empty()) im.focusDistanceM = (double)n["focusDistance"];
             imgs.push_back(im);
         }
         AnalyzeOptions o;
@@ -78,6 +79,7 @@ int main(int argc, char** argv) {
             rdB("estimateDistortion", o.estimateDistortion);
             rdB("estimateFocal", o.estimateFocal);
             rdB("meshDeghost", o.meshDeghost);
+            rdB("estimateRelief", o.estimateRelief);
             rdI("meshCols", o.meshCols);
             rdI("meshRows", o.meshRows);
             rdB("glareRemoval", o.glareRemoval);
@@ -93,10 +95,10 @@ int main(int argc, char** argv) {
         w << "]";
         std::printf("RESULT {\"ok\":%s,\"error\":\"%s\",\"warnings\":%s,\"imagesUsed\":%d,"
                     "\"imagesTotal\":%d,\"rmsPx\":%.3f,\"rmsMeshPx\":%.3f,\"focalPx\":%.2f,"
-                    "\"k1\":%.5f,\"k2\":%.5f,\"documentFound\":%s,\"width\":%d,\"height\":%d}\n",
+                    "\"k1\":%.5f,\"k2\":%.5f,\"documentFound\":%s,\"width\":%d,\"height\":%d,\"widthMM\":%.1f,\"heightMM\":%.1f}\n",
                     r.ok ? "true" : "false", esc(r.error).c_str(), w.str().c_str(), r.imagesUsed,
                     r.imagesTotal, r.rmsReprojPx, r.rmsAfterMeshPx, r.focalPx, r.k1, r.k2,
-                    r.documentFound ? "true" : "false", r.nativeWidth, r.nativeHeight);
+                    r.documentFound ? "true" : "false", r.nativeWidth, r.nativeHeight, r.widthMM, r.heightMM);
         return r.ok ? 0 : 1;
     }
     if (cmd == "render") {
@@ -111,9 +113,10 @@ int main(int argc, char** argv) {
         if (a.count("quality")) o.jpegQuality = std::stoi(a["quality"]);
         if (a.count("cache-mb")) o.cacheBytes = size_t(std::stoll(a["cache-mb"])) << 20;
         if (a.count("threads")) o.threads = std::stoi(a["threads"]);
+        if (a.count("width-mm")) o.knownWidthMM = std::stod(a["width-mm"]);
         RenderResult r = render(a["alignment"], o, progress);
-        std::printf("RESULT {\"ok\":%s,\"error\":\"%s\",\"width\":%d,\"height\":%d,\"ppu\":%.6f}\n",
-                    r.ok ? "true" : "false", esc(r.error).c_str(), r.width, r.height, r.pixelsPerUnit);
+        std::printf("RESULT {\"ok\":%s,\"error\":\"%s\",\"width\":%d,\"height\":%d,\"ppu\":%.6f,\"dpi\":%.2f}\n",
+                    r.ok ? "true" : "false", esc(r.error).c_str(), r.width, r.height, r.pixelsPerUnit, r.dpi);
         return r.ok ? 0 : 1;
     }
     std::fprintf(stderr, "unknown command %s\n", cmd.c_str());

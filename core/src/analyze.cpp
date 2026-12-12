@@ -148,6 +148,27 @@ AnalyzeResult analyze(const std::vector<InputImage>& inputs, const AnalyzeOption
     toneMap(A, ColorMode::TrueColor, lin, cov, pv8);
     solveLayout(A, pv8, cov, F0.origin, pvPPU, opt);
     A.layout.nativePPU = ppu;
+    // physical scale from calibrated focus distances: the focused distance is
+    // measured along the optical axis to the paper
+    {
+        std::vector<double> mpu;
+        for (int i = 0; i < n; ++i) {
+            const ImageModel& im = A.images[i];
+            if (!im.used || inputs[i].focusDistanceM <= 0) continue;
+            const Intrinsics& K = A.groups[im.group].K;
+            cv::Matx33d R = im.R();
+            cv::Point2d X;
+            if (!backprojectSurface(K, R, im.t, A.height, {K.cx, K.cy}, X)) continue;
+            // camera center
+            cv::Vec3d C = -(R.t() * im.t);
+            double d = cv::norm(cv::Vec3d(X.x, X.y, A.height.at(X.x, X.y)) - C);
+            if (d > 0) mpu.push_back(inputs[i].focusDistanceM / d);
+        }
+        if (mpu.size() >= 2) {
+            std::nth_element(mpu.begin(), mpu.begin() + mpu.size() / 2, mpu.end());
+            A.layout.metersPerUnit = mpu[mpu.size() / 2];
+        }
+    }
 
     if (!saveAlignment(A, alignmentPath)) {
         res.error = "cannot write " + alignmentPath;
@@ -169,6 +190,20 @@ AnalyzeResult analyze(const std::vector<InputImage>& inputs, const AnalyzeOption
     }
 
     res.documentFound = A.layout.documentFound;
+    if (A.layout.metersPerUnit > 0) {
+        res.widthMM = A.layout.width * A.layout.metersPerUnit * 1000;
+        res.heightMM = A.layout.height * A.layout.metersPerUnit * 1000;
+    }
+    {
+        // sanity: the mosaic cannot hold (much) more pixels than all photos together
+        double inPx = 0;
+        for (const auto& im : A.images)
+            if (im.used) inPx += double(im.width) * im.height;
+        if (A.layout.fullWidth * A.layout.fullHeight * ppu * ppu > 1.5 * inPx) {
+            res.error = "The photos could not be aligned consistently. Please retake them with more overlap.";
+            return res;
+        }
+    }
     res.nativeWidth = (int)std::lround(A.layout.width * ppu);
     res.nativeHeight = (int)std::lround(A.layout.height * ppu);
     for (auto& w : A.warnings) res.warnings.push_back(w);
