@@ -175,6 +175,11 @@ void solveLayout(Alignment& A, const cv::Mat& preview8, const cv::Mat& cov,
                 if (cv::countNonZero(outside) < 0.15 * cv::countNonZero(outer & ~rm)) continue;
                 double mIn = cv::mean(gray, inRing)[0], mOut = cv::mean(gray, outside)[0];
                 if (std::abs(mIn - mOut) < 12) continue;
+                // A document is lighter than the surface it lies on. A darker
+                // rectangle on bright surroundings is a frame/map/photo *inside*
+                // the document (typically when the sheet's border was not fully
+                // photographed) and must not become the crop.
+                if (mOut > mIn) continue;
                 double score = area * rect;
                 if (score > best.score) {
                     best.rr = rr;

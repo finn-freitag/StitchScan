@@ -61,8 +61,8 @@ void solveMesh(Alignment& A, const std::vector<PairMatch>& pairs, int rows, int 
         cv::Matx33d Ra = a.R(), Rb = b.R();
         for (size_t k = 0; k < pm.pi.size(); ++k) {
             cv::Point2d Xa, Xb;
-            if (!backprojectPt(A.groups[a.group].K, Ra, a.t, pm.pi[k], Xa)) continue;
-            if (!backprojectPt(A.groups[b.group].K, Rb, b.t, pm.pj[k], Xb)) continue;
+            if (!backprojectSurface(A.groups[a.group].K, Ra, a.t, A.height, pm.pi[k], Xa)) continue;
+            if (!backprojectSurface(A.groups[b.group].K, Rb, b.t, A.height, pm.pj[k], Xb)) continue;
             obs.push_back({pm.i, pm.j, pm.pi[k], pm.pj[k], (Xb.x - Xa.x) * ppu,
                            (Xb.y - Xa.y) * ppu, 1.0});
         }

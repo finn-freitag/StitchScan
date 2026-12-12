@@ -14,7 +14,7 @@ if(NOT TARGET OpenCV::opencv_jni_shared)
 endif()
 
 add_library(stitchscan_core STATIC
-  src/analyze.cpp src/bundle.cpp src/io.cpp src/layout.cpp src/mesh.cpp
+  src/analyze.cpp src/bundle.cpp src/height.cpp src/io.cpp src/layout.cpp src/mesh.cpp
   src/photometric.cpp src/registration.cpp src/render.cpp src/tracker.cpp)
 target_include_directories(stitchscan_core PUBLIC include)
 if(TARGET OpenCV::opencv_jni_shared)

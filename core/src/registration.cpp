@@ -411,7 +411,7 @@ std::vector<PairMatch> matchImages(const std::vector<RegImage>& regs,
         std::vector<char> cok = localConsistency(a, b, H, A.width, A.height, maxRes,
                                                  3.0 * std::max(A.coarseScale, B.coarseScale), field, &mask);
         int cin = (int)std::count(cok.begin(), cok.end(), 1);
-        if (getenv("SS_DEBUG"))
+        if (debugEnabled())
             fprintf(stderr, "pair %d-%d: raw %zu magsac %d local %d\n", i, j, a.size(),
                     cv::countNonZero(mask), cin);
         if (cin < 12 || cin < 0.06 * a.size()) continue;

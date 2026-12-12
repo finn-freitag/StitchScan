@@ -196,7 +196,7 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
                 continue;
             }
             if (!std::isfinite(u.x) || !std::isfinite(u.y)) {
-                if (getenv("SS_DEBUG")) fprintf(stderr, "nonfinite img %d X=%g,%g\n", i, Xs[k].x, Xs[k].y);
+                if (debugEnabled()) fprintf(stderr, "nonfinite img %d X=%g,%g\n", i, Xs[k].x, Xs[k].y);
                 c[0] = c[1] = -1e6f;
                 c[2] = 0;
                 c[3] = c[4] = c[5] = 1;
@@ -212,7 +212,7 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
             w = w > 0 ? std::pow(w, cfg.power) : 0;
             if (cfg.glare && !im.glare.empty()) {
                 double g = sampleGrid<float>(im.glare, u.x, u.y, im.width, im.height);
-                w *= std::exp(-(g / 0.05) * (g / 0.05));
+                w *= std::exp(-g / 0.08);
             }
             c[2] = (float)w;
             if (w > 0) any = true;
@@ -227,8 +227,48 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
         cv::remap(S_.img, warped, mapx, mapy, cfg.interpolation, cv::BORDER_CONSTANT);
         const bool is8 = S_.img.depth() == CV_8U;
         const float sw = S_.img.cols - 0.5f, sh = S_.img.rows - 0.5f;
+        // soft minimum over views: smoothed, gain corrected luminance of this view
+        const bool softMin = cfg.glare && cfg.softMin > 0;
+        cv::Mat lumB;
+        if (softMin) {
+            lumB.create(tile.size(), CV_32F);
+            for (int y = 0; y < tile.height; ++y) {
+                interpRow(3, y, g0.data());
+                interpRow(4, y, g1.data());
+                interpRow(5, y, g2.data());
+                float* o = lumB.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x) {
+                    float v0, v1, v2;
+                    if (is8) {
+                        const uchar* p = warped.ptr<uchar>(y) + 3 * x;
+                        v0 = L8[p[0]];
+                        v1 = L8[p[1]];
+                        v2 = L8[p[2]];
+                    } else {
+                        const float* p = warped.ptr<float>(y) + 3 * x;
+                        v0 = p[0];
+                        v1 = p[1];
+                        v2 = p[2];
+                    }
+                    o[x] = 0.11f * v0 * g0[x] + 0.59f * v1 * g1[x] + 0.30f * v2 * g2[x];
+                }
+            }
+            // smoothing keeps text edges from being biased towards the darker view
+            const int k = 9;
+            cv::blur(lumB, lumB, cv::Size(k, k), cv::Point(-1, -1), cv::BORDER_REPLICATE);
+            const float beta = (float)cfg.softMin;
+            for (int y = 0; y < tile.height; ++y) {
+                float* o = lumB.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x)
+                    o[x] = std::exp(-beta * std::log(std::max(o[x], 0.f) + 0.02f));
+            }
+        }
         for (int y = 0; y < tile.height; ++y) {
             interpRow(2, y, wrow.data());
+            if (softMin) {
+                const float* sm = lumB.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x) wrow[x] *= sm[x];
+            }
             interpRow(3, y, g0.data());
             interpRow(4, y, g1.data());
             interpRow(5, y, g2.data());
@@ -242,7 +282,9 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
                 float v0, v1, v2;
                 if (is8) {
                     const uchar* p = warped.ptr<uchar>(y) + 3 * x;
-                    if (p[0] >= 250 || p[1] >= 250 || p[2] >= 250) w *= 0.02f;
+                    // near saturation: clipped highlights carry no information
+                    int pm = std::max(p[0], std::max(p[1], p[2]));
+                    if (pm > 235) w *= std::max(0.01f, 1.f - (pm - 235) / 20.f);
                     v0 = L8[p[0]];
                     v1 = L8[p[1]];
                     v2 = L8[p[2]];

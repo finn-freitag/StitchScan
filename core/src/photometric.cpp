@@ -414,7 +414,7 @@ void solveIllumination(Alignment& A, const cv::Mat& lin, const cv::Mat& cov,
     }
     for (int it = 0; it < 8; ++it) {
         solveChannel(dl, w, fl);
-        if (getenv("SS_DEBUG")) { double s=0, sd=0, sw=0; int nn=0; for (int k = 0; k < U; ++k) { s += fl[k]; sd += dl[k]; sw += w[k]; nn += std::isnan(dl[k]) + std::isnan(w[k]); } fprintf(stderr, "illum it=%d sumf=%g sumd=%g sumw=%g nan=%d U=%d\n", it, s, sd, sw, nn, U); }
+        if (debugEnabled()) { double s=0, sd=0, sw=0; int nn=0; for (int k = 0; k < U; ++k) { s += fl[k]; sd += dl[k]; sw += w[k]; nn += std::isnan(dl[k]) + std::isnan(w[k]); } fprintf(stderr, "illum it=%d sumf=%g sumd=%g sumw=%g nan=%d U=%d\n", it, s, sd, sw, nn, U); }
         for (int k = 0; k < U; ++k) {
             double base = w0.at<float>(k / gc, k % gc);
             if (base <= 0) continue;
@@ -436,7 +436,7 @@ void solveIllumination(Alignment& A, const cv::Mat& lin, const cv::Mat& cov,
         std::vector<double> d(U), f;
         for (int k = 0; k < U; ++k) d[k] = data.at<cv::Vec3f>(k / gc, k % gc)[ch];
         solveChannel(d, w, f);
-        if (getenv("SS_DEBUG")) { int nd=0, nf=0; for (int k=0;k<U;++k){nd+=std::isnan(d[k]); nf+=std::isnan(f[k]);} fprintf(stderr,"ch %d nanD=%d nanF=%d f0=%g\n", ch, nd, nf, f.empty()?-1:f[0]); }
+        if (debugEnabled()) { int nd=0, nf=0; for (int k=0;k<U;++k){nd+=std::isnan(d[k]); nf+=std::isnan(f[k]);} fprintf(stderr,"ch %d nanD=%d nanF=%d f0=%g\n", ch, nd, nf, f.empty()?-1:f[0]); }
         for (int k = 0; k < U; ++k) field.at<cv::Vec3f>(k / gc, k % gc)[ch] = (float)f[k];
     }
     // paper color = weighted median-ish (weighted mean in log) of the field on paper cells

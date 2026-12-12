@@ -1,4 +1,5 @@
 #include "bundle.hpp"
+#include "photometric.hpp"
 
 #include <opencv2/calib3d.hpp>
 
@@ -12,12 +13,17 @@ namespace stitchscan {
 
 namespace {
 
+// pixel in a -> point on the paper surface -> pixel in b
 inline bool transfer(const Intrinsics& Ka, const cv::Matx33d& Ra, const cv::Vec3d& ta,
                      const Intrinsics& Kb, const cv::Matx33d& Rb, const cv::Vec3d& tb,
-                     const cv::Point2d& pa, cv::Point2d& pb) {
+                     const cv::Point2d& pa, cv::Point2d& pb, const HeightField& hf) {
     cv::Point2d X;
-    if (!backprojectPt(Ka, Ra, ta, pa, X)) return false;
-    return projectPt(Kb, Rb, tb, X.x, X.y, pb);
+    if (!hf.valid()) {
+        if (!backprojectPt(Ka, Ra, ta, pa, X)) return false;
+        return projectPt(Kb, Rb, tb, X.x, X.y, pb);
+    }
+    if (!backprojectSurface(Ka, Ra, ta, hf, pa, X)) return false;
+    return projectPt3(Kb, Rb, tb, X.x, X.y, hf.at(X.x, X.y), pb);
 }
 
 constexpr double kBadResidual = 200.0;
@@ -37,7 +43,10 @@ double matchError(const Alignment& A, const PairMatch& pm, size_t k, bool withMe
     const Intrinsics& Kb = A.groups[b.group].K;
     cv::Matx33d Ra = a.R(), Rb = b.R();
     cv::Point2d Xa, Xb;
-    if (!backprojectPt(Ka, Ra, a.t, pm.pi[k], Xa) || !backprojectPt(Kb, Rb, b.t, pm.pj[k], Xb))
+    const HeightField none;
+    const HeightField& hf = withMesh ? A.height : none;
+    if (!backprojectSurface(Ka, Ra, a.t, hf, pm.pi[k], Xa) ||
+        !backprojectSurface(Kb, Rb, b.t, hf, pm.pj[k], Xb))
         return kBadResidual;
     if (withMesh) {
         // content seen at Xa in image a is rendered at Xa + D_a(u_a)
@@ -52,7 +61,8 @@ double matchError(const Alignment& A, const PairMatch& pm, size_t k, bool withMe
     }
     // express the plane discrepancy in pixels of image b
     cv::Point2d p1, p2;
-    if (!projectPt(Kb, Rb, b.t, Xa.x, Xa.y, p1) || !projectPt(Kb, Rb, b.t, Xb.x, Xb.y, p2))
+    double Za = hf.at(Xa.x, Xa.y), Zb = hf.at(Xb.x, Xb.y);
+    if (!projectPt3(Kb, Rb, b.t, Xa.x, Xa.y, Za, p1) || !projectPt3(Kb, Rb, b.t, Xb.x, Xb.y, Zb, p2))
         return kBadResidual;
     return std::hypot(p1.x - p2.x, p1.y - p2.y);
 }
@@ -298,8 +308,8 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
                 if (!pm.ba[k]) continue;
                 cv::Point2d q;
                 for (int dir = 0; dir < 2; ++dir) {
-                    bool ok = dir == 0 ? transfer(Ka, Rs[pm.i], a.t, Kb, Rs[pm.j], b.t, pm.pi[k], q)
-                                       : transfer(Kb, Rs[pm.j], b.t, Ka, Rs[pm.i], a.t, pm.pj[k], q);
+                    bool ok = dir == 0 ? transfer(Ka, Rs[pm.i], a.t, Kb, Rs[pm.j], b.t, pm.pi[k], q, A.height)
+                                       : transfer(Kb, Rs[pm.j], b.t, Ka, Rs[pm.i], a.t, pm.pj[k], q, A.height);
                     const cv::Point2d& tgt = dir == 0 ? pm.pj[k] : pm.pi[k];
                     double e = ok ? std::hypot(q.x - tgt.x, q.y - tgt.y) : kBadResidual;
                     c += e <= huber ? e * e : 2 * huber * e - huber * huber;
@@ -380,10 +390,10 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
                             }
                         }
                         cv::Point2d q;
-                        bool ok1 = transfer(Ka, Ra, ta, Kb, Rb, tb, pm.pi[m], q);
+                        bool ok1 = transfer(Ka, Ra, ta, Kb, Rb, tb, pm.pi[m], q, A.height);
                         out[0] = ok1 ? q.x - pm.pj[m].x : 0;
                         out[1] = ok1 ? q.y - pm.pj[m].y : 0;
-                        bool ok2 = transfer(Kb, Rb, tb, Ka, Ra, ta, pm.pj[m], q);
+                        bool ok2 = transfer(Kb, Rb, tb, Ka, Ra, ta, pm.pj[m], q, A.height);
                         out[2] = ok2 ? q.x - pm.pi[m].x : 0;
                         out[3] = ok2 ? q.y - pm.pi[m].y : 0;
                         return ok1 && ok2;
@@ -474,16 +484,25 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
         return true;
     };
 
-    // ---- rounds: optimize, drop bad matches and inconsistent pairs, repeat
-    double span = p1 - p0;
+    // ---- rounds: optimize, drop bad matches and inconsistent pairs, repeat.
+    // With relief estimation, the paper shape is re-estimated between passes
+    // and the cameras are refined against the curved surface (otherwise the
+    // plane fit bends the whole mosaic to absorb the parallax of waves).
+    A.height = HeightField();
+    const int passes = opt.estimateRelief ? 3 : 1;
+    double span = (p1 - p0) / passes;
+    for (int pass = 0; pass < passes; ++pass) {
+    const bool surf = pass > 0;
+    if (surf) solveHeight(A, pairs);
+    const double q0 = p0 + span * pass;
     for (int round = 0; round < 3; ++round) {
-        if (!runLM(round == 0 ? 60 : 30, p0 + span * round / 3.0, p0 + span * (round + 1) / 3.0))
+        if (!runLM(round == 0 ? 60 : 30, q0 + span * round / 3.0, q0 + span * (round + 1) / 3.0))
             return false;
         std::vector<double> all;
         for (auto& pm : pairs)
             if (pm.active)
                 for (size_t k = 0; k < pm.pi.size(); ++k)
-                    if (pm.ba[k]) all.push_back(matchError(A, pm, k, false));
+                    if (pm.ba[k]) all.push_back(matchError(A, pm, k, surf));
         if (all.empty()) break;
         std::nth_element(all.begin(), all.begin() + all.size() / 2, all.end());
         double med = all[all.size() / 2];
@@ -492,7 +511,7 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
         for (auto& pm : pairs) {
             if (!pm.active) continue;
             std::vector<double> e(pm.pi.size());
-            for (size_t k = 0; k < e.size(); ++k) e[k] = matchError(A, pm, k, false);
+            for (size_t k = 0; k < e.size(); ++k) e[k] = matchError(A, pm, k, surf);
             std::vector<double> s = e;
             std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
             double pmed = s.empty() ? 1e9 : s[s.size() / 2];
@@ -516,6 +535,8 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
         }
         if (!changed) break;
     }
+    }
+    if (opt.estimateRelief) solveHeight(A, pairs);
 
     // images that lost all pairs
     std::vector<int> deg(n, 0);
@@ -537,7 +558,7 @@ bool solveGeometry(Alignment& A, const std::vector<InputImage>& inputs,
         if (pm.active)
             for (size_t k = 0; k < pm.pi.size(); ++k) {
                 if (!pm.ba[k]) continue;
-                double e = matchError(A, pm, k, false);
+                double e = matchError(A, pm, k, true);
                 ss += e * e;
                 ++cnt;
             }

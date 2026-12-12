@@ -85,7 +85,7 @@ AnalyzeResult analyze(const std::vector<InputImage>& inputs, const AnalyzeOption
         return res;
     }
 
-    // 4. deghost mesh
+    // 4. relief and deghost mesh
     if (opt.meshDeghost) {
         if (cancelled(0.72, "Correcting paper waves")) return res;
         solveMesh(A, pairs, std::max(2, opt.meshRows), std::max(2, opt.meshCols), ppu);
@@ -131,7 +131,7 @@ AnalyzeResult analyze(const std::vector<InputImage>& inputs, const AnalyzeOption
     bc.illumination = false;
     cv::Mat lin, cov;
     renderFrame(A, src, F0, bc, lin, cov, threads);
-    if (getenv("SS_DEBUG")) {
+    if (debugEnabled()) {
         int nl = 0, nc = 0, pos = 0;
         for (int y = 0; y < lin.rows; ++y) for (int x = 0; x < lin.cols; ++x) {
             cv::Vec3f v = lin.at<cv::Vec3f>(y, x); float c = cov.at<float>(y, x);

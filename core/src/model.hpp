@@ -5,6 +5,7 @@
 #include <opencv2/core.hpp>
 
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,30 @@ inline bool projectPt(const Intrinsics& K, const cv::Matx33d& R, const cv::Vec3d
     px.x = K.cx + K.f * d.x;
     px.y = K.cy + K.f * d.y;
     return true;
+}
+
+// world point (X, Y, Z) -> pixel.
+inline bool projectPt3(const Intrinsics& K, const cv::Matx33d& R, const cv::Vec3d& t, double X,
+                       double Y, double Z, cv::Point2d& px) {
+    double xc = R(0, 0) * X + R(0, 1) * Y + R(0, 2) * Z + t[0];
+    double yc = R(1, 0) * X + R(1, 1) * Y + R(1, 2) * Z + t[1];
+    double zc = R(2, 0) * X + R(2, 1) * Y + R(2, 2) * Z + t[2];
+    if (zc <= 1e-9) return false;
+    cv::Point2d d = distortN(K, xc / zc, yc / zc);
+    px.x = K.cx + K.f * d.x;
+    px.y = K.cy + K.f * d.y;
+    return true;
+}
+
+// Camera center and (unnormalized) world ray direction of a pixel.
+inline void pixelRay(const Intrinsics& K, const cv::Matx33d& R, const cv::Vec3d& t,
+                     const cv::Point2d& px, cv::Vec3d& C, cv::Vec3d& d) {
+    cv::Point2d n = undistortN(K, (px.x - K.cx) / K.f, (px.y - K.cy) / K.f);
+    C = cv::Vec3d(-(R(0, 0) * t[0] + R(1, 0) * t[1] + R(2, 0) * t[2]),
+                  -(R(0, 1) * t[0] + R(1, 1) * t[1] + R(2, 1) * t[2]),
+                  -(R(0, 2) * t[0] + R(1, 2) * t[1] + R(2, 2) * t[2]));
+    d = cv::Vec3d(R(0, 0) * n.x + R(1, 0) * n.y + R(2, 0), R(0, 1) * n.x + R(1, 1) * n.y + R(2, 1),
+                  R(0, 2) * n.x + R(1, 2) * n.y + R(2, 2));
 }
 
 // pixel -> world plane point. Returns false if the ray misses the plane.
@@ -140,7 +165,48 @@ struct Illumination {
     double whiteLevel = 1;
 };
 
+// Relief of the paper (waves, creases, curl): height Z over the plane, on a
+// regular grid. Rendering projects (X, Y, Z(X, Y)) so that the output is a
+// true orthographic view and parallax between photos disappears.
+struct HeightField {
+    cv::Point2d origin;  // plane point of node (0, 0)
+    double cell = 1;
+    cv::Mat Z;           // CV_64F, rows x cols nodes
+    bool valid() const { return !Z.empty(); }
+    double at(double X, double Y) const {
+        if (Z.empty()) return 0;
+        double gx = std::min(std::max((X - origin.x) / cell, 0.0), Z.cols - 1.0);
+        double gy = std::min(std::max((Y - origin.y) / cell, 0.0), Z.rows - 1.0);
+        int x0 = std::min((int)gx, Z.cols - 2), y0 = std::min((int)gy, Z.rows - 2);
+        double fx = gx - x0, fy = gy - y0;
+        return (1 - fy) * ((1 - fx) * Z.at<double>(y0, x0) + fx * Z.at<double>(y0, x0 + 1)) +
+               fy * ((1 - fx) * Z.at<double>(y0 + 1, x0) + fx * Z.at<double>(y0 + 1, x0 + 1));
+    }
+};
+
+// pixel -> point on the paper surface (plane coordinates of the ray's
+// intersection with Z = h(X, Y)), by fixed point iteration.
+inline bool backprojectSurface(const Intrinsics& K, const cv::Matx33d& R, const cv::Vec3d& t,
+                               const HeightField& hf, const cv::Point2d& px, cv::Point2d& X) {
+    cv::Vec3d C, d;
+    pixelRay(K, R, t, px, C, d);
+    if (std::abs(d[2]) < 1e-12) return false;
+    double z = 0;
+    for (int it = 0; it < (hf.valid() ? 6 : 1); ++it) {
+        double s = (z - C[2]) / d[2];
+        if (s <= 0) return false;
+        X.x = C[0] + s * d[0];
+        X.y = C[1] + s * d[1];
+        if (!hf.valid()) break;
+        double zn = hf.at(X.x, X.y);
+        if (std::abs(zn - z) < 1e-9) break;
+        z = zn;
+    }
+    return true;
+}
+
 struct Alignment {
+    HeightField height;
     std::vector<CameraGroup> groups;
     std::vector<ImageModel> images;
     Layout layout;
@@ -183,11 +249,12 @@ inline bool planeToImage(const Alignment& A, int i, const cv::Matx33d& R, double
                          cv::Point2d& px) {
     const ImageModel& im = A.images[i];
     const Intrinsics& K = A.groups[im.group].K;
-    if (!projectPt(K, R, im.t, X, Y, px)) return false;
+    double Z = A.height.at(X, Y);
+    if (!projectPt3(K, R, im.t, X, Y, Z, px)) return false;
     if (!im.meshX.empty()) {
         double dx = sampleGrid<double>(im.meshX, px.x, px.y, im.width, im.height);
         double dy = sampleGrid<double>(im.meshY, px.x, px.y, im.width, im.height);
-        if (!projectPt(K, R, im.t, X - dx, Y - dy, px)) return false;
+        if (!projectPt3(K, R, im.t, X - dx, Y - dy, Z, px)) return false;
     }
     return true;
 }
@@ -220,5 +287,10 @@ inline double logGain(const ImageModel& im, const CameraGroup& g, int c, double 
 }
 
 int resolveThreads(int t);
+
+inline bool debugEnabled() {
+    const char* v = std::getenv("SS_DEBUG");
+    return v && *v && *v != '0';
+}
 
 }  // namespace stitchscan

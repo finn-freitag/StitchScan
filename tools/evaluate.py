@@ -61,6 +61,18 @@ def main(result_path, truth_dir):
     err = np.linalg.norm(pred - pg, axis=1) / mm
     a, b, tx, ty = sol
     scale = np.hypot(a, b)
+    # coarse displacement map (mm) for diagnostics: 8 x 6 cells over the truth
+    dvec = (pred - pg) / mm
+    gx = np.clip((pg[:, 0] / gt.shape[1] * 8).astype(int), 0, 7)
+    gy = np.clip((pg[:, 1] / gt.shape[0] * 6).astype(int), 0, 5)
+    dmap = []
+    for yy in range(6):
+        row = []
+        for xx in range(8):
+            sel = (gx == xx) & (gy == yy)
+            row.append("%4.1f,%4.1f" % tuple(np.median(dvec[sel], axis=0)) if sel.sum() > 5 else "    -    ")
+        dmap.append(" ".join(row))
+    print("\n".join(dmap), file=sys.stderr)
     out = {
         "matches": int(len(pr)),
         "geom_rms_mm": float(np.sqrt(np.mean(err ** 2))),

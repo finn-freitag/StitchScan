@@ -35,6 +35,7 @@ struct AnalyzeOptions {
     int maxFeatures = 6000;            // per image
     bool estimateDistortion = true;    // radial lens distortion k1,k2
     bool estimateFocal = true;
+    bool estimateRelief = true;        // 3D shape of non-flat paper (waves, creases)
     bool meshDeghost = true;           // local deformation for non-flat paper
     int meshCols = 10, meshRows = 8;
     bool glareRemoval = true;

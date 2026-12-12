@@ -36,6 +36,7 @@ struct BlendConfig {
     bool glare = true;
     bool illumination = false;   // divide by world illumination field
     double power = 6;            // blending sharpness
+    double softMin = 6;          // prefer darker views (glare is additive): weight *= L^-softMin
     int interpolation = 2;       // cv::INTER_CUBIC
 };
 

@@ -34,6 +34,9 @@ bool saveAlignment(const Alignment& a, const std::string& path) {
         fs << "}";
     }
     fs << "]";
+    if (a.height.valid())
+        fs << "relief" << "{" << "ox" << a.height.origin.x << "oy" << a.height.origin.y << "cell"
+           << a.height.cell << "Z" << a.height.Z << "}";
     const Layout& L = a.layout;
     fs << "layout" << "{" << "ox" << L.origin.x << "oy" << L.origin.y << "theta" << L.theta
        << "width" << L.width << "height" << L.height << "fox" << L.fullOrigin.x << "foy"
@@ -97,6 +100,12 @@ bool loadAlignment(Alignment& a, const std::string& path) {
         }
         if (!n["glare"].empty()) n["glare"] >> im.glare;
         a.images.push_back(im);
+    }
+    cv::FileNode H = fs["relief"];
+    if (!H.empty()) {
+        a.height.origin = {(double)H["ox"], (double)H["oy"]};
+        a.height.cell = (double)H["cell"];
+        H["Z"] >> a.height.Z;
     }
     cv::FileNode L = fs["layout"];
     a.layout.origin = {(double)L["ox"], (double)L["oy"]};
