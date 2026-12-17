@@ -46,6 +46,30 @@ inline cv::Point2d distortN(const Intrinsics& K, double x, double y) {
     return {x * s, y * s};
 }
 
+// Largest squared normalized radius up to which the radial distortion is
+// monotonic (r * (1 + k1 r^2 + k2 r^4) still grows). Beyond it the polynomial
+// folds back, so points far outside the field of view would land inside the
+// photo again; such projections are invalid. Capped at ~63 degrees off axis.
+inline double maxRadius2(const Intrinsics& K) {
+    const double cap = 4.0;
+    // d/dr [r (1 + k1 r^2 + k2 r^4)] = 1 + 3 k1 x + 5 k2 x^2, x = r^2
+    double a = 5 * K.k2, b = 3 * K.k1;
+    double lim = cap;
+    if (std::abs(a) < 1e-15) {
+        if (b < 0) lim = -1 / b;
+    } else {
+        double disc = b * b - 4 * a;
+        if (disc >= 0) {
+            double sq = std::sqrt(disc);
+            double r1 = (-b - sq) / (2 * a), r2 = (-b + sq) / (2 * a);
+            for (double r : {r1, r2})
+                if (r > 0) lim = std::min(lim, r);
+        }
+    }
+    // stay a bit inside the turning point where the mapping gets degenerate
+    return std::min(cap, 0.9 * lim);
+}
+
 inline cv::Point2d undistortN(const Intrinsics& K, double xd, double yd) {
     double x = xd, y = yd;
     if (K.k1 == 0 && K.k2 == 0) return {x, y};
@@ -65,7 +89,9 @@ inline bool projectPt(const Intrinsics& K, const cv::Matx33d& R, const cv::Vec3d
     double yc = R(1, 0) * X + R(1, 1) * Y + t[1];
     double zc = R(2, 0) * X + R(2, 1) * Y + t[2];
     if (zc <= 1e-9) return false;
-    cv::Point2d d = distortN(K, xc / zc, yc / zc);
+    double xn = xc / zc, yn = yc / zc;
+    if (xn * xn + yn * yn > maxRadius2(K)) return false;
+    cv::Point2d d = distortN(K, xn, yn);
     px.x = K.cx + K.f * d.x;
     px.y = K.cy + K.f * d.y;
     return true;
@@ -78,7 +104,9 @@ inline bool projectPt3(const Intrinsics& K, const cv::Matx33d& R, const cv::Vec3
     double yc = R(1, 0) * X + R(1, 1) * Y + R(1, 2) * Z + t[1];
     double zc = R(2, 0) * X + R(2, 1) * Y + R(2, 2) * Z + t[2];
     if (zc <= 1e-9) return false;
-    cv::Point2d d = distortN(K, xc / zc, yc / zc);
+    double xn = xc / zc, yn = yc / zc;
+    if (xn * xn + yn * yn > maxRadius2(K)) return false;
+    cv::Point2d d = distortN(K, xn, yn);
     px.x = K.cx + K.f * d.x;
     px.y = K.cy + K.f * d.y;
     return true;
@@ -288,6 +316,9 @@ inline double logGain(const ImageModel& im, const CameraGroup& g, int c, double 
 }
 
 int resolveThreads(int t);
+
+bool writeTilePyramid(const cv::Mat& img, const std::string& path, int tileSize, int quality,
+                      int threads, std::string& err);
 
 inline bool debugEnabled() {
     const char* v = std::getenv("SS_DEBUG");

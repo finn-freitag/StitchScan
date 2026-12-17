@@ -22,5 +22,7 @@ jobs:
           python3 tools/synth.py --out /tmp/flat --seed 1 > /dev/null
           # phones deliver distortion corrected JPEGs: realistic lens for the wavy paper case
           python3 tools/synth.py --out /tmp/waves --seed 3 --waves 1.5 --tilt 8 --k1 0 --k2 0 > /dev/null
+          # sheet rotated on the table, partly lying on another light sheet: must come out straight and complete
+          python3 tools/synth.py --out /tmp/rot --seed 5 --doc-rot 9 --neighbor --k1 0 --k2 0 > /dev/null
       - name: Stitch and evaluate
-        run: python3 tools/ci_check.py /tmp/flat:0.35:3.0 /tmp/waves:0.8:4.0
+        run: python3 tools/ci_check.py /tmp/flat:0.35:3.0:doc /tmp/waves:0.8:4.0 /tmp/rot:0.8:4.0:doc

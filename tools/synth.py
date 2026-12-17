@@ -107,11 +107,14 @@ def main():
     ap.add_argument("--exposure", type=float, default=0.12, help="exposure drift per shot")
     ap.add_argument("--overlap", type=float, default=0.35)
     ap.add_argument("--sensor", default="3000x2250")
+    ap.add_argument("--doc-rot", type=float, default=0.0, help="rotation of the sheet on the table (deg)")
+    ap.add_argument("--neighbor", action="store_true",
+                    help="a second light sheet lies partly under the document (low contrast edge)")
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
     os.makedirs(args.out, exist_ok=True)
 
-    margin = 0.1
+    margin = 0.1 + 0.5 * max(args.doc_w, args.doc_h) * math.sin(math.radians(abs(args.doc_rot)))
     sw, sh = args.doc_w + 2 * margin, args.doc_h + 2 * margin
     W, H = int(sw * PPM), int(sh * PPM)
     table = cv2.resize(rng.uniform(0, 1, (40, 30)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)
@@ -121,9 +124,27 @@ def main():
     dw, dh = int(args.doc_w * PPM), int(args.doc_h * PPM)
     doc = make_document(dw, dh, rng)
     ox, oy = int(margin * PPM), int(margin * PPM)
-    scene[oy:oy + dh, ox:ox + dw] = doc
+    if args.neighbor:
+        # light gray printed sheet sticking out left of / above the document
+        nb = np.full((int(0.7 * dh), int(0.5 * dw), 3), (226, 229, 230), np.uint8)
+        for k in range(0, nb.shape[0], 60):
+            cv2.line(nb, (0, k), (nb.shape[1], k + 200), (150, 160, 150), 2, cv2.LINE_AA)
+        nx, ny = ox - int(0.06 * PPM), oy - int(0.04 * PPM)
+        scene[ny:ny + nb.shape[0], nx:nx + nb.shape[1]] = nb
+    # paste the (rotated) sheet around its center
+    ctr = (ox + dw / 2, oy + dh / 2)
+    Mi = cv2.getRotationMatrix2D(ctr, -args.doc_rot, 1.0)
+    # doc pixel (x, y) -> scene: rotate (x + ox, y + oy) around ctr
+    T = Mi @ np.array([[1, 0, ox], [0, 1, oy], [0, 0, 1]], np.float64)
+    if args.doc_rot == 0:
+        scene[oy:oy + dh, ox:ox + dw] = doc
+    else:
+        warped = cv2.warpAffine(doc, T, (W, H), flags=cv2.INTER_LINEAR)
+        m = cv2.warpAffine(np.full((dh, dw), 255, np.uint8), T, (W, H), flags=cv2.INTER_LINEAR)
+        np.copyto(scene, warped, where=(m > 127)[..., None])
+        del warped, m
     cv2.imwrite(os.path.join(args.out, "gt.png"), doc)
-    albedo = srgb_to_lin(scene)  # float32 linear
+    albedo = srgb_to_lin(np.arange(256, dtype=np.uint8)).astype(np.float32)[scene]  # LUT: no big temporaries
     del scene
 
     # world coordinates: meters, origin at the document's top-left corner
@@ -145,7 +166,9 @@ def main():
     foot_w = 0.32
     dist = foot_w * f / sw_px
     foot_h = foot_w * sh_px / sw_px
-    cov_w, cov_h = args.doc_w + 0.06, args.doc_h + 0.06
+    ca, sa = abs(math.cos(math.radians(args.doc_rot))), abs(math.sin(math.radians(args.doc_rot)))
+    bw, bh = args.doc_w * ca + args.doc_h * sa, args.doc_w * sa + args.doc_h * ca
+    cov_w, cov_h = bw + 0.06, bh + 0.06
     step_x, step_y = foot_w * (1 - args.overlap), foot_h * (1 - args.overlap)
     cols = int(math.ceil((cov_w - foot_w) / step_x)) + 1
     rows = int(math.ceil((cov_h - foot_h) / step_y)) + 1
@@ -170,8 +193,8 @@ def main():
     for r in range(rows):
         cs = range(cols) if r % 2 == 0 else range(cols - 1, -1, -1)
         for c in cs:
-            cx = -0.03 + foot_w / 2 + c * sx + rng.uniform(-0.015, 0.015)
-            cy = -0.03 + foot_h / 2 + r * sy + rng.uniform(-0.015, 0.015)
+            cx = (args.doc_w - bw) / 2 - 0.03 + foot_w / 2 + c * sx + rng.uniform(-0.015, 0.015)
+            cy = (args.doc_h - bh) / 2 - 0.03 + foot_h / 2 + r * sy + rng.uniform(-0.015, 0.015)
             d = dist * rng.uniform(0.93, 1.07)
             tilt = np.radians(rng.uniform(-args.tilt, args.tilt, 2))
             roll = np.radians(rng.uniform(-4, 4))
