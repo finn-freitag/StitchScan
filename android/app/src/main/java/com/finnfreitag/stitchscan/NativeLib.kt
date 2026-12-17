@@ -22,6 +22,9 @@ object NativeLib {
     /** options JSON -> result JSON (see RenderResult). */
     @JvmStatic external fun render(alignmentPath: String, options: String, progress: Progress?): String
 
+    /** Builds the deep zoom tile pack (.sstp) of a result image -> {"ok","error"}. */
+    @JvmStatic external fun makeTiles(imagePath: String, tilesPath: String): String
+
     @JvmStatic external fun trackerCreate(): Long
     @JvmStatic external fun trackerDestroy(handle: Long)
     @JvmStatic external fun trackerSetKeyframe(handle: Long, gray: ByteBuffer, width: Int, height: Int, stride: Int)

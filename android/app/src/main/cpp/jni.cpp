@@ -135,7 +135,7 @@ JNIEXPORT jstring JNICALL Java_com_finnfreitag_stitchscan_NativeLib_analyze(
     return env->NewStringUTF(out.c_str());
 }
 
-// options: {"out","preview","mode":"true"|"scan","scale","maxMegapixels","rotate","crop",
+// options: {"out","preview","tiles","mode":"true"|"scan","scale","maxMegapixels","rotate","crop",
 //           "quality","widthMM","cacheMB","threads","sharpen"}
 JNIEXPORT jstring JNICALL Java_com_finnfreitag_stitchscan_NativeLib_render(
     JNIEnv* env, jclass, jstring jalign, jstring joptions, jobject cb) {
@@ -146,6 +146,7 @@ JNIEXPORT jstring JNICALL Java_com_finnfreitag_stitchscan_NativeLib_render(
         RenderOptions o;
         o.outPath = (std::string)n["out"];
         if (!n["preview"].empty()) o.previewPath = (std::string)n["preview"];
+        if (!n["tiles"].empty()) o.tilesPath = (std::string)n["tiles"];
         if (!n["mode"].empty()) o.colorMode = (std::string)n["mode"] == "scan" ? ColorMode::ScanLook : ColorMode::TrueColor;
         rd(n, "scale", o.scale);
         rd(n, "maxMegapixels", o.maxMegapixels);
@@ -162,6 +163,20 @@ JNIEXPORT jstring JNICALL Java_com_finnfreitag_stitchscan_NativeLib_render(
         w << "{\"ok\":" << (r.ok ? "true" : "false") << ",\"error\":\"" << esc(r.error)
           << "\",\"width\":" << r.width << ",\"height\":" << r.height << ",\"dpi\":" << r.dpi << "}";
         out = w.str();
+    } catch (const std::exception& e) {
+        out = std::string("{\"ok\":false,\"error\":\"") + esc(e.what()) + "\"}";
+    }
+    return env->NewStringUTF(out.c_str());
+}
+
+// Builds the deep zoom tile pack of an existing result image -> {"ok","error"}
+JNIEXPORT jstring JNICALL Java_com_finnfreitag_stitchscan_NativeLib_makeTiles(
+    JNIEnv* env, jclass, jstring jimage, jstring jtiles) {
+    std::string out;
+    try {
+        std::string err;
+        bool ok = makeTilePyramid(str(env, jimage), str(env, jtiles), err);
+        out = std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"error\":\"" + esc(err) + "\"}";
     } catch (const std::exception& e) {
         out = std::string("{\"ok\":false,\"error\":\"") + esc(e.what()) + "\"}";
     }

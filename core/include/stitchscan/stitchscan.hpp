@@ -57,6 +57,7 @@ struct RenderOptions {
     int jpegQuality = 93;
     std::string outPath;               // .jpg / .jpeg / .png
     std::string previewPath;           // optional small preview .jpg
+    std::string tilesPath;             // optional tile pyramid pack for deep zoom viewers
     int previewMaxDim = 1600;
     size_t cacheBytes = 512ull << 20;  // source image cache budget
     bool sharpen = true;               // mild unsharp mask (scan look only)
@@ -93,6 +94,13 @@ AnalyzeResult analyze(const std::vector<InputImage>& images, const AnalyzeOption
 
 RenderResult render(const std::string& alignmentPath, const RenderOptions& opt,
                     const ProgressFn& progress = {});
+
+// Tile pyramid pack ("SSTP") of a rendered result for fast deep zoom viewing:
+// 512 px JPEG tiles at full resolution and every power-of-two downscale, in
+// one file with an offset table (format in src/tiles.cpp). Written by
+// render() when RenderOptions::tilesPath is set; this builds it from an
+// existing result image file.
+bool makeTilePyramid(const std::string& imagePath, const std::string& tilesPath, std::string& err);
 
 // Helpers shared with the app's live capture guidance.
 // Estimates the motion between a keyframe and the current preview frame

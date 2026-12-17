@@ -615,6 +615,17 @@ RenderResult render(const std::string& alignmentPath, const RenderOptions& opt,
         res.error = "cannot write " + opt.outPath;
         return res;
     }
+    if (!opt.tilesPath.empty()) {
+        if (progress && !progress(0.98, "Preparing viewer")) {
+            res.error = "cancelled";
+            return res;
+        }
+        std::string err;
+        if (!writeTilePyramid(out, opt.tilesPath, 512, 85, threads, err)) {
+            res.error = err;
+            return res;
+        }
+    }
     if (!opt.previewPath.empty()) {
         double s = std::min(1.0, double(opt.previewMaxDim) / std::max(F.width, F.height));
         cv::Mat pv;

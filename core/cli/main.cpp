@@ -4,6 +4,8 @@
 //   stitchscan-cli render  --alignment a.json --out result.jpg [--mode true|scan]
 //                          [--scale 1] [--max-mp 0] [--rotate 0] [--no-crop]
 //                          [--quality 93] [--preview p.jpg] [--cache-mb 2048] [--width-mm W]
+//                          [--tiles result.sstp]
+//   stitchscan-cli tiles   --in result.png --out result.sstp
 //
 // Progress lines: "PROGRESS <0..1> <stage>"; last line: "RESULT <json>".
 #include <opencv2/core.hpp>
@@ -36,7 +38,7 @@ static bool progress(double f, const std::string& stage) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: stitchscan-cli analyze|render|version ...\n");
+        std::fprintf(stderr, "usage: stitchscan-cli analyze|render|tiles|version ...\n");
         return 2;
     }
     std::string cmd = argv[1];
@@ -105,6 +107,7 @@ int main(int argc, char** argv) {
         RenderOptions o;
         o.outPath = a["out"];
         o.previewPath = a["preview"];
+        o.tilesPath = a["tiles"];
         if (a.count("mode")) o.colorMode = a["mode"] == "scan" ? ColorMode::ScanLook : ColorMode::TrueColor;
         if (a.count("scale")) o.scale = std::stod(a["scale"]);
         if (a.count("max-mp")) o.maxMegapixels = std::stod(a["max-mp"]);
@@ -118,6 +121,12 @@ int main(int argc, char** argv) {
         std::printf("RESULT {\"ok\":%s,\"error\":\"%s\",\"width\":%d,\"height\":%d,\"ppu\":%.6f,\"dpi\":%.2f}\n",
                     r.ok ? "true" : "false", esc(r.error).c_str(), r.width, r.height, r.pixelsPerUnit, r.dpi);
         return r.ok ? 0 : 1;
+    }
+    if (cmd == "tiles") {
+        std::string err;
+        bool ok = makeTilePyramid(a["in"], a["out"], err);
+        std::printf("RESULT {\"ok\":%s,\"error\":\"%s\"}\n", ok ? "true" : "false", esc(err).c_str());
+        return ok ? 0 : 1;
     }
     std::fprintf(stderr, "unknown command %s\n", cmd.c_str());
     return 2;

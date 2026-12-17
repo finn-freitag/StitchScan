@@ -22,6 +22,11 @@ data class JobProgress(val scanId: String, val fraction: Double, val stage: Stri
  * configured server. Called from [ProcessingService] on a worker thread.
  */
 class Processor(private val context: Context, private val store: ScanStore) {
+    companion object {
+        /** Deep zoom tile pack of the result (see ui/TilePack.kt). */
+        const val TILES_FILE = "result.sstp"
+    }
+
     private val _progress = MutableStateFlow<JobProgress?>(null)
     val progress: StateFlow<JobProgress?> = _progress
 
@@ -111,7 +116,7 @@ class Processor(private val context: Context, private val store: ScanStore) {
         val where = "device"
         var analyzeRes: JSONObject? = scan0.result?.optJSONObject("analyze")
         if (full) {
-            for (f in listOf("result.jpg", "result.png", "result_preview.jpg", "align.json")) File(dir, f).delete()
+            for (f in listOf("result.jpg", "result.png", "result_preview.jpg", TILES_FILE, "align.json")) File(dir, f).delete()
             val r = NativeLib.analyze(manifest(scan0, s, true).toString(), align.absolutePath,
                 File(dir, "analyze_preview.jpg").absolutePath) { f, st -> report(id, f * 0.55, st, where) }
             analyzeRes = JSONObject(r)
@@ -124,9 +129,11 @@ class Processor(private val context: Context, private val store: ScanStore) {
             val out = File(dir, "result.${scan.format.ext}")
             put("out", out.absolutePath)
             put("preview", File(dir, "result_preview.jpg").absolutePath)
+            put("tiles", File(dir, TILES_FILE).absolutePath)
             put("maxMegapixels", if (s.maxMegapixelsDevice > 0) s.maxMegapixelsDevice.toDouble() else autoMp)
             put("cacheMB", (ram / 8).coerceIn(128, 768))
         }
+        File(dir, TILES_FILE).delete()
         val lo = if (full) 0.55 else 0.0
         val rr = JSONObject(NativeLib.render(align.absolutePath, opts.toString()) { f, st -> report(id, lo + (1 - lo) * f, st, where) })
         if (!rr.optBoolean("ok")) throw IOException(rr.optString("error").ifBlank { "Rendering failed." })
@@ -191,8 +198,12 @@ class Processor(private val context: Context, private val store: ScanStore) {
         val render = st.optJSONObject("render") ?: JSONObject()
         val resultName = "result.${File(render.optString("file", "result.jpg")).extension.ifBlank { "jpg" }}"
         report(id, 0.96, "Downloading result", where)
+        File(dir, TILES_FILE).delete()
         client.download("/api/jobs/$job/result", File(dir, resultName))
         runCatching { client.download("/api/jobs/$job/preview", File(dir, "result_preview.jpg")) }
+        // deep zoom tiles for the viewer (older servers have none: the viewer builds them then)
+        report(id, 0.98, "Downloading viewer tiles", where)
+        runCatching { client.download("/api/jobs/$job/tiles", File(dir, TILES_FILE)) }
         for (f in listOf("result.jpg", "result.png")) if (f != resultName) File(dir, f).delete()
         File(dir, "align.json").delete()  // belongs to an older on-device run
         store.update(id) {

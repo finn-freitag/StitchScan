@@ -13,6 +13,7 @@ API (all JSON unless noted; optional bearer token via STITCHSCAN_TOKEN):
   POST   /api/jobs/{id}/render              body: render options -> re-render only
   GET    /api/jobs/{id}/result              image file (jpg/png)
   GET    /api/jobs/{id}/preview             small preview jpg
+  GET    /api/jobs/{id}/tiles               tile pyramid pack (.sstp) for the app's deep zoom viewer
   DELETE /api/jobs/{id}
 
 Manifest:
@@ -118,7 +119,7 @@ def healthz():
 @app.get("/api/info")
 def info(_=Depends(auth)):
     return {"name": "StitchScan server", "version": VERSION, "api": 1, "maxImages": MAX_IMAGES,
-            "maxImageMB": MAX_IMAGE_MB}
+            "maxImageMB": MAX_IMAGE_MB, "features": ["tiles"]}
 
 
 @app.post("/api/jobs")
@@ -223,6 +224,16 @@ def result(jid: str, _=Depends(auth)):
     return FileResponse(f, filename=f"stitchscan.{f.suffix[1:]}")
 
 
+@app.get("/api/jobs/{jid}/tiles")
+def tiles(jid: str, _=Depends(auth)):
+    d = job_dir(jid)
+    job = load(d)
+    f = d / "result.sstp"
+    if job["state"] != "done" or not f.is_file():
+        raise HTTPException(404, "no tiles")
+    return FileResponse(f, media_type="application/octet-stream", filename="result.sstp")
+
+
 @app.get("/api/jobs/{jid}/preview")
 def preview(jid: str, _=Depends(auth)):
     d = job_dir(jid)
@@ -284,6 +295,7 @@ def render_args(opts: dict) -> tuple:
     fmt = "png" if opts.get("format") == "png" else "jpg"
     out = f"result.{fmt}"
     args = ["render", "--alignment", "align.json", "--out", out, "--preview", "result_preview.jpg",
+            "--tiles", "result.sstp",
             "--mode", "scan" if opts.get("mode") == "scan" else "true", "--cache-mb", str(CACHE_MB)]
     for key, flag, typ in (("scale", "--scale", float), ("maxMegapixels", "--max-mp", float),
                            ("quality", "--quality", int), ("rotate", "--rotate", int),
@@ -316,7 +328,7 @@ def process(jid: str, kind: str):
             if THREADS and "threads" not in opts:
                 opts["threads"] = THREADS
             (d / "cli_manifest.json").write_text(json.dumps({"images": imgs, "options": opts}))
-            for f in ("result.jpg", "result.png", "result_preview.jpg"):
+            for f in ("result.jpg", "result.png", "result_preview.jpg", "result.sstp"):
                 (d / f).unlink(missing_ok=True)
             a = run_cli(d, ["analyze", "--manifest", "cli_manifest.json", "--alignment", "align.json",
                             "--preview", "analyze_preview.jpg"], 0.0, 0.6)
@@ -331,6 +343,7 @@ def process(jid: str, kind: str):
         for f in ("result.jpg", "result.png"):
             if f != out:
                 (d / f).unlink(missing_ok=True)
+        (d / "result.sstp").unlink(missing_ok=True)
         r = run_cli(d, args, lo, 1.0)
         r["file"] = out
         if r.get("ok"):
