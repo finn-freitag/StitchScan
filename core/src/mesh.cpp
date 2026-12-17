@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <map>
 #include <unordered_map>
 
 #include "bundle.hpp"
@@ -134,8 +136,31 @@ void solveMesh(Alignment& A, const std::vector<PairMatch>& pairs, int rows, int 
         std::vector<double> s = res;
         std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
         double med = std::max(0.5, s[s.size() / 2]);
+        if (debugEnabled()) {
+            int n3 = 0, n6 = 0;
+            for (double r : res) { n3 += r > 3; n6 += r > 6; }
+            fprintf(stderr, "mesh iter %d: obs %zu median %.2f px, >3px %.1f%%, >6px %.1f%%\n", iter,
+                    obs.size(), med, 100.0 * n3 / res.size(), 100.0 * n6 / res.size());
+            if (iter == 2) {
+                std::map<std::pair<int, int>, std::pair<int, int>> pc;
+                for (size_t k = 0; k < obs.size(); ++k) {
+                    auto& e = pc[{obs[k].i, obs[k].j}];
+                    e.second++;
+                    if (res[k] > 6) e.first++;
+                }
+                std::vector<std::pair<int, std::pair<int, int>>> v;
+                for (auto& kv : pc) v.push_back({kv.second.first, kv.first});
+                std::sort(v.rbegin(), v.rend());
+                for (size_t q = 0; q < std::min<size_t>(12, v.size()); ++q)
+                    fprintf(stderr, "  pair %d-%d: %d of %d > 6px\n", v[q].second.first, v[q].second.second,
+                            v[q].first, pc[v[q].second].second);
+            }
+        }
         for (size_t k = 0; k < obs.size(); ++k) {
-            double t = 3 * med;
+            // real local bends leave residuals of several pixels: only clearly
+            // wrong matches may be discounted, or exactly the spots that need
+            // deghosting get ignored
+            double t = std::max(3 * med, 8.0);
             obs[k].w = res[k] <= t ? 1.0 : t / res[k];
         }
     }

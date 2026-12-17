@@ -17,7 +17,7 @@ else()
 endif()
 
 add_library(stitchscan_core STATIC
-  src/analyze.cpp src/bundle.cpp src/height.cpp src/io.cpp src/layout.cpp src/mesh.cpp
+  src/analyze.cpp src/bundle.cpp src/dense.cpp src/height.cpp src/io.cpp src/layout.cpp src/mesh.cpp
   src/photometric.cpp src/registration.cpp src/render.cpp src/tiles.cpp src/tracker.cpp)
 target_include_directories(stitchscan_core PUBLIC include)
 if(STITCHSCAN_OPENCV_TARGET)

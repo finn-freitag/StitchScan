@@ -46,6 +46,18 @@ bool loadRegImage(const InputImage& in, const AnalyzeOptions& opt, RegImage& out
         out.regScale = double(img.cols) / reg.cols;
     }
 
+    // gray copy for dense matching in overlaps (local deghosting)
+    {
+        const int ddim = 1600;
+        if (std::max(reg.cols, reg.rows) > ddim) {
+            double s = double(ddim) / std::max(reg.cols, reg.rows);
+            cv::resize(reg, out.dense, cv::Size(), s, s, cv::INTER_AREA);
+        } else {
+            out.dense = reg.clone();
+        }
+        out.denseScale = double(img.cols) / out.dense.cols;
+    }
+
     // sharpness (variance of Laplacian at registration scale)
     {
         cv::Mat lap;

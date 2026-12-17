@@ -38,7 +38,7 @@ struct AnalyzeOptions {
     bool estimateFocal = true;
     bool estimateRelief = true;        // 3D shape of non-flat paper (waves, creases)
     bool meshDeghost = true;           // local deformation for non-flat paper
-    int meshCols = 10, meshRows = 8;
+    int meshCols = 24, meshRows = 18;
     bool glareRemoval = true;
     bool flattenIllumination = true;
     bool autoCrop = true;              // crop to detected document rectangle

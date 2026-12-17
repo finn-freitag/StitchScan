@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "bundle.hpp"
+#include "dense.hpp"
 #include "photometric.hpp"
 #include "render.hpp"
 
@@ -88,7 +89,24 @@ AnalyzeResult analyze(const std::vector<InputImage>& inputs, const AnalyzeOption
     // 4. relief and deghost mesh
     if (opt.meshDeghost) {
         if (cancelled(0.72, "Correcting paper waves")) return res;
-        solveMesh(A, pairs, std::max(2, opt.meshRows), std::max(2, opt.meshCols), ppu);
+        // Dense overlap matching in two rounds: large blocks catch big local
+        // offsets (bent paper), then small blocks measured on top of that
+        // mesh give the precision. Round 1 matches are replaced by round 2.
+        const int mr = std::max(2, opt.meshRows), mc = std::max(2, opt.meshCols);
+        int np = addOverlapPairs(A, pairs, 0.08);
+        std::vector<size_t> base(pairs.size());
+        for (size_t k = 0; k < pairs.size(); ++k) base[k] = pairs[k].pi.size();
+        int nd1 = densifyMatches(A, regs, pairs, false, threads, 112);
+        solveMesh(A, pairs, mr, mc, ppu);
+        if (cancelled(0.75, "Correcting paper waves")) return res;
+        for (size_t k = 0; k < pairs.size(); ++k) {
+            pairs[k].pi.resize(base[k]);
+            pairs[k].pj.resize(base[k]);
+            if (pairs[k].ba.size() > base[k]) pairs[k].ba.resize(base[k]);
+        }
+        int nd2 = densifyMatches(A, regs, pairs, true, threads, 64);
+        if (debugEnabled()) fprintf(stderr, "overlap pairs added: %d, dense matches: %d / %d\n", np, nd1, nd2);
+        solveMesh(A, pairs, mr, mc, ppu);
     }
     {
         double ss = 0;

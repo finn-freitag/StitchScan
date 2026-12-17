@@ -398,43 +398,47 @@ void solveLayout(Alignment& A, const cv::Mat& preview8, const cv::Mat& cov,
                 double ra = rr.size.area();
                 if (ra <= 0) continue;
                 double rect = area / ra;
-                if (rect < 0.9) {
-                    // not a clean rectangle: something overlaps or sticks out.
-                    // Fit the paper's straight edges instead.
-                    RectFit fit;
-                    if (!fitRectRobust(c, mask, fit)) continue;
-                    double step[4];
-                    refineSides(gray, mask, fit, step);
-                    // every side needs evidence: a straight outline or a clear step
-                    bool ok = true;
-                    double supSum = 0;
-                    for (int k = 0; k < 4; ++k) {
-                        if (fit.sup[k] < 0.25 && step[k] < 10) ok = false;
-                        supSum += std::min(1.0, std::max(fit.sup[k], step[k] / 20));
-                    }
-                    if (!ok || supSum < 2.4) continue;
-                    cv::RotatedRect fr = fit.rotated();
-                    cv::Mat fm = cv::Mat::zeros(mask.size(), CV_8U), blob = cv::Mat::zeros(mask.size(), CV_8U);
-                    cv::Point2f fp[4];
-                    fr.points(fp);
-                    std::vector<cv::Point> fpoly(fp, fp + 4);
-                    cv::fillConvexPoly(fm, fpoly, 255);
-                    std::vector<std::vector<cv::Point>> one{c};
-                    cv::drawContours(blob, one, 0, 255, cv::FILLED);
-                    double inter = cv::countNonZero(fm & blob);
-                    double fill = inter / std::max(1.0, (double)cv::countNonZero(fm));
-                    double share = inter / std::max(1.0, area);
-                    if (debugEnabled())
-                        fprintf(stderr, "robust rect fill=%.3f share=%.3f\n", fill, share);
-                    if (fill < 0.85 || share < 0.6) continue;
-                    if (debugEnabled()) {
-                        cv::Mat dbg = preview8.clone();
-                        cv::polylines(dbg, fpoly, true, cv::Scalar(0, 0, 255), 3);
-                        cv::imwrite("/tmp/ss_fit.jpg", dbg);
-                    }
-                    rr = fr;
-                    area = inter;
-                    rect = fill;
+                {
+                    // Fit the paper's straight edges (robust against parts that
+                    // overlap or stick out). Only if that fails, a clean blob
+                    // may use its enclosing rectangle.
+                    auto robust = [&]() -> bool {
+                        RectFit fit;
+                        if (!fitRectRobust(c, mask, fit)) return false;
+                        double step[4];
+                        refineSides(gray, mask, fit, step);
+                        // every side needs evidence: a straight outline or a clear step
+                        double supSum = 0;
+                        for (int k = 0; k < 4; ++k) {
+                            if (fit.sup[k] < 0.25 && step[k] < 10) return false;
+                            supSum += std::min(1.0, std::max(fit.sup[k], step[k] / 20));
+                        }
+                        if (supSum < 2.4) return false;
+                        cv::RotatedRect fr = fit.rotated();
+                        cv::Mat fm = cv::Mat::zeros(mask.size(), CV_8U), blob = cv::Mat::zeros(mask.size(), CV_8U);
+                        cv::Point2f fp[4];
+                        fr.points(fp);
+                        std::vector<cv::Point> fpoly(fp, fp + 4);
+                        cv::fillConvexPoly(fm, fpoly, 255);
+                        std::vector<std::vector<cv::Point>> one{c};
+                        cv::drawContours(blob, one, 0, 255, cv::FILLED);
+                        double inter = cv::countNonZero(fm & blob);
+                        double fill = inter / std::max(1.0, (double)cv::countNonZero(fm));
+                        double share = inter / std::max(1.0, area);
+                        if (debugEnabled())
+                            fprintf(stderr, "robust rect fill=%.3f share=%.3f\n", fill, share);
+                        if (fill < 0.85 || share < 0.6) return false;
+                        if (debugEnabled()) {
+                            cv::Mat dbg = preview8.clone();
+                            cv::polylines(dbg, fpoly, true, cv::Scalar(0, 0, 255), 3);
+                            cv::imwrite("/tmp/ss_fit.jpg", dbg);
+                        }
+                        rr = fr;
+                        area = inter;
+                        rect = fill;
+                        return true;
+                    };
+                    if (!robust() && rect < 0.9) continue;
                 }
                 // the rectangle must be inside the covered area
                 cv::Mat rm = cv::Mat::zeros(mask.size(), CV_8U);

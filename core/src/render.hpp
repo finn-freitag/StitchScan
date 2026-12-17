@@ -38,6 +38,7 @@ struct BlendConfig {
     double power = 6;            // blending sharpness
     double softMin = 6;          // prefer darker views (glare is additive): weight *= L^-softMin
     int interpolation = 2;       // cv::INTER_CUBIC
+    bool consensus = true;       // where views disagree locally, use only the reference view
 };
 
 // Output-pixel bounding box of each used image (empty rect if not visible).

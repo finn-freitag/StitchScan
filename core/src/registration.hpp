@@ -17,6 +17,8 @@ struct RegImage {
     cv::Mat cdesc;
     cv::Mat small;                // CV_32FC3 linear RGB(BGR order), max dim ~640
     double smallScale = 1;        // full = small * smallScale
+    cv::Mat dense;                // CV_8U gray, max dim ~1600, for dense overlap matching
+    double denseScale = 1;        // full = dense * denseScale
     double sharpness = 0;
     bool ok = false;
 };

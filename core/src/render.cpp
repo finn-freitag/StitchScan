@@ -177,6 +177,15 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
     };
 
     std::vector<float> wrow(tile.width), g0(tile.width), g1(tile.width), g2(tile.width);
+    // Pass 1: warp every contributing view; keep its pixels, blend weight,
+    // a smooth reference score and its gain corrected luminance.
+    struct View {
+        cv::Mat warped;
+        bool is8 = true;
+        std::vector<float> co;  // coarse channels (gains)
+        cv::Mat W, Rs, L;       // blend weight, reference score, luminance
+    };
+    std::vector<View> views;
     for (int i = 0; i < (int)A.images.size(); ++i) {
         if (!src[i] || fps[i].empty() || (fps[i] & tile).empty()) continue;
         const ImageModel& im = A.images[i];
@@ -189,14 +198,7 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
         for (int k = 0; k < gw * gh; ++k) {
             float* c = &co[k * 6];
             cv::Point2d u;
-            if (!planeToImage(A, i, R, Xs[k].x, Xs[k].y, u)) {
-                c[0] = c[1] = -1e6f;
-                c[2] = 0;
-                c[3] = c[4] = c[5] = 1;
-                continue;
-            }
-            if (!std::isfinite(u.x) || !std::isfinite(u.y)) {
-                if (debugEnabled()) fprintf(stderr, "nonfinite img %d X=%g,%g\n", i, Xs[k].x, Xs[k].y);
+            if (!planeToImage(A, i, R, Xs[k].x, Xs[k].y, u) || !std::isfinite(u.x) || !std::isfinite(u.y)) {
                 c[0] = c[1] = -1e6f;
                 c[2] = 0;
                 c[3] = c[4] = c[5] = 1;
@@ -224,64 +226,35 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
             interpRow(0, y, mapx.ptr<float>(y));
             interpRow(1, y, mapy.ptr<float>(y));
         }
-        cv::remap(S_.img, warped, mapx, mapy, cfg.interpolation, cv::BORDER_CONSTANT);
-        const bool is8 = S_.img.depth() == CV_8U;
+        View v;
+        cv::remap(S_.img, v.warped, mapx, mapy, cfg.interpolation, cv::BORDER_CONSTANT);
+        v.is8 = S_.img.depth() == CV_8U;
+        v.co = co;
+        v.W.create(tile.size(), CV_32F);
+        v.Rs.create(tile.size(), CV_32F);
+        v.L.create(tile.size(), CV_32F);
         const float sw = S_.img.cols - 0.5f, sh = S_.img.rows - 0.5f;
-        // soft minimum over views: smoothed, gain corrected luminance of this view
-        const bool softMin = cfg.glare && cfg.softMin > 0;
-        cv::Mat lumB;
-        if (softMin) {
-            lumB.create(tile.size(), CV_32F);
-            for (int y = 0; y < tile.height; ++y) {
-                interpRow(3, y, g0.data());
-                interpRow(4, y, g1.data());
-                interpRow(5, y, g2.data());
-                float* o = lumB.ptr<float>(y);
-                for (int x = 0; x < tile.width; ++x) {
-                    float v0, v1, v2;
-                    if (is8) {
-                        const uchar* p = warped.ptr<uchar>(y) + 3 * x;
-                        v0 = L8[p[0]];
-                        v1 = L8[p[1]];
-                        v2 = L8[p[2]];
-                    } else {
-                        const float* p = warped.ptr<float>(y) + 3 * x;
-                        v0 = p[0];
-                        v1 = p[1];
-                        v2 = p[2];
-                    }
-                    o[x] = 0.11f * v0 * g0[x] + 0.59f * v1 * g1[x] + 0.30f * v2 * g2[x];
-                }
-            }
-            // smoothing keeps text edges from being biased towards the darker view
-            const int k = 9;
-            cv::blur(lumB, lumB, cv::Size(k, k), cv::Point(-1, -1), cv::BORDER_REPLICATE);
-            const float beta = (float)cfg.softMin;
-            for (int y = 0; y < tile.height; ++y) {
-                float* o = lumB.ptr<float>(y);
-                for (int x = 0; x < tile.width; ++x)
-                    o[x] = std::exp(-beta * std::log(std::max(o[x], 0.f) + 0.02f));
-            }
-        }
         for (int y = 0; y < tile.height; ++y) {
             interpRow(2, y, wrow.data());
-            if (softMin) {
-                const float* sm = lumB.ptr<float>(y);
-                for (int x = 0; x < tile.width; ++x) wrow[x] *= sm[x];
-            }
             interpRow(3, y, g0.data());
             interpRow(4, y, g1.data());
             interpRow(5, y, g2.data());
             const float* mx = mapx.ptr<float>(y);
             const float* my = mapy.ptr<float>(y);
-            float* lo = lin.ptr<float>(y);
-            float* cv_ = cov.ptr<float>(y);
+            float* W = v.W.ptr<float>(y);
+            float* Rs = v.Rs.ptr<float>(y);
+            float* L = v.L.ptr<float>(y);
             for (int x = 0; x < tile.width; ++x) {
                 float w = wrow[x];
-                if (w <= 0 || mx[x] < -0.5f || my[x] < -0.5f || mx[x] > sw || my[x] > sh) continue;
+                if (w <= 0 || mx[x] < -0.5f || my[x] < -0.5f || mx[x] > sw || my[x] > sh) {
+                    W[x] = Rs[x] = 0;
+                    L[x] = 0;
+                    continue;
+                }
+                Rs[x] = w;
                 float v0, v1, v2;
-                if (is8) {
-                    const uchar* p = warped.ptr<uchar>(y) + 3 * x;
+                if (v.is8) {
+                    const uchar* p = v.warped.ptr<uchar>(y) + 3 * x;
                     // near saturation: clipped highlights carry no information
                     int pm = std::max(p[0], std::max(p[1], p[2]));
                     if (pm > 235) w *= std::max(0.01f, 1.f - (pm - 235) / 20.f);
@@ -289,7 +262,123 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
                     v1 = L8[p[1]];
                     v2 = L8[p[2]];
                 } else {
-                    const float* p = warped.ptr<float>(y) + 3 * x;
+                    const float* p = v.warped.ptr<float>(y) + 3 * x;
+                    v0 = std::max(p[0], 0.f);
+                    v1 = std::max(p[1], 0.f);
+                    v2 = std::max(p[2], 0.f);
+                }
+                W[x] = w;
+                L[x] = 0.11f * v0 * g0[x] + 0.59f * v1 * g1[x] + 0.30f * v2 * g2[x];
+            }
+        }
+        views.push_back(std::move(v));
+    }
+
+    // Pass 2a: soft minimum over views (glare is additive): prefer darker
+    // views, on slightly smoothed luminance
+    if (cfg.glare && cfg.softMin > 0) {
+        const float beta = (float)cfg.softMin;
+        cv::Mat lumB;
+        for (auto& v : views) {
+            // smoothing keeps text edges from being biased towards the darker view
+            cv::blur(v.L, lumB, cv::Size(9, 9), cv::Point(-1, -1), cv::BORDER_REPLICATE);
+            for (int y = 0; y < tile.height; ++y) {
+                const float* o = lumB.ptr<float>(y);
+                float* W = v.W.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x)
+                    if (W[x] > 0) W[x] *= std::exp(-beta * std::log(std::max(o[x], 0.f) + 0.02f));
+            }
+        }
+    }
+
+    // Pass 2b: consensus. Where views still disagree locally (paper that
+    // moved or bent between photos), averaging - and the soft minimum even
+    // more - shows content twice. There only the reference view (smooth best
+    // weight) is used; where views agree, blending is unchanged.
+    if (cfg.consensus && views.size() > 1) {
+        const int n = (int)views.size();
+        cv::Mat ref(tile.size(), CV_8U, cv::Scalar(255));
+        for (int y = 0; y < tile.height; ++y) {
+            uchar* r = ref.ptr<uchar>(y);
+            for (int x = 0; x < tile.width; ++x) {
+                float best = 0;
+                for (int k = 0; k < n && k < 255; ++k) {
+                    float s_ = views[k].Rs.at<float>(y, x);
+                    if (s_ > best) {
+                        best = s_;
+                        r[x] = (uchar)k;
+                    }
+                }
+            }
+        }
+        // compare local structure, not brightness: luminance relative to its
+        // surroundings. Glare/exposure change the brightness, a shifted copy
+        // of text changes the structure.
+        std::vector<cv::Mat> Ls(n);
+        cv::Mat Bk;
+        for (int k = 0; k < n; ++k) {
+            cv::blur(views[k].L, Ls[k], cv::Size(3, 3), cv::Point(-1, -1), cv::BORDER_REPLICATE);
+            cv::blur(views[k].L, Bk, cv::Size(17, 17), cv::Point(-1, -1), cv::BORDER_REPLICATE);
+            for (int y = 0; y < tile.height; ++y) {
+                float* l = Ls[k].ptr<float>(y);
+                const float* bb = Bk.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x) l[x] = (l[x] - bb[x]) / (bb[x] + 0.03f);
+            }
+        }
+        cv::Mat D(tile.size(), CV_32F), Dd;
+        const cv::Mat se = cv::getStructuringElement(cv::MORPH_RECT, {7, 7});
+        const float t0 = 0.12f, t1 = 0.30f;
+        for (int k = 0; k < n; ++k) {
+            for (int y = 0; y < tile.height; ++y) {
+                const uchar* r = ref.ptr<uchar>(y);
+                const float* lk = Ls[k].ptr<float>(y);
+                float* d = D.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x) {
+                    if (r[x] == 255 || r[x] == k) {
+                        d[x] = 0;
+                        continue;
+                    }
+                    float lr = Ls[r[x]].at<float>(y, x);
+                    d[x] = std::abs(lk[x] - lr);
+                }
+            }
+            // spread over the neighbourhood of the conflicting strokes
+            cv::dilate(D, Dd, se, cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+            cv::blur(Dd, Dd, cv::Size(9, 9), cv::Point(-1, -1), cv::BORDER_REPLICATE);
+            for (int y = 0; y < tile.height; ++y) {
+                const uchar* r = ref.ptr<uchar>(y);
+                const float* d = Dd.ptr<float>(y);
+                float* W = views[k].W.ptr<float>(y);
+                for (int x = 0; x < tile.width; ++x) {
+                    if (r[x] == k || W[x] <= 0) continue;
+                    float f = std::clamp((t1 - d[x]) / (t1 - t0), 0.f, 1.f);
+                    W[x] *= f;
+                }
+            }
+        }
+    }
+
+    // Pass 3: accumulate
+    for (auto& v : views) {
+        co.swap(v.co);  // interpRow reads the gains of this view
+        for (int y = 0; y < tile.height; ++y) {
+            interpRow(3, y, g0.data());
+            interpRow(4, y, g1.data());
+            interpRow(5, y, g2.data());
+            const float* W = v.W.ptr<float>(y);
+            float* lo = lin.ptr<float>(y);
+            float* cv_ = cov.ptr<float>(y);
+            for (int x = 0; x < tile.width; ++x) {
+                float w = W[x];
+                if (w <= 0) continue;
+                float v0, v1, v2;
+                if (v.is8) {
+                    const uchar* p = v.warped.ptr<uchar>(y) + 3 * x;
+                    v0 = L8[p[0]];
+                    v1 = L8[p[1]];
+                    v2 = L8[p[2]];
+                } else {
+                    const float* p = v.warped.ptr<float>(y) + 3 * x;
                     v0 = std::max(p[0], 0.f);
                     v1 = std::max(p[1], 0.f);
                     v2 = std::max(p[2], 0.f);
@@ -300,6 +389,7 @@ void renderTile(const Alignment& A, const std::vector<const SourceImage*>& src,
                 cv_[x] += w;
             }
         }
+        co.swap(v.co);
     }
 
     // normalize and apply world illumination
