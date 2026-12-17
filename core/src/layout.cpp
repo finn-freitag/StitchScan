@@ -554,10 +554,14 @@ void solveLayout(Alignment& A, const cv::Mat& preview8, const cv::Mat& cov,
             rx1 = std::max(rx1, r.x);
             ry1 = std::max(ry1, r.y);
         }
-        // inset slightly to drop the document edge itself
-        double ins = 0.002 * std::max(rx1 - rx0, ry1 - ry0) + 1.0;
-        setFrame(rx0 - x0 + ins, ry0 - y0 + ins, rx1 - rx0 - 2 * ins, ry1 - ry0 - 2 * ins,
-                 L.origin, L.width, L.height);
+        // keep a small margin around the sheet: a sliver of background is
+        // better than cutting off content at a slightly wavy edge. The
+        // margin is limited to the photographed area.
+        double gap = 0.008 * std::max(rx1 - rx0, ry1 - ry0) + 2.0;
+        double cx0 = std::max(0.0, rx0 - x0 - gap), cy0 = std::max(0.0, ry0 - y0 - gap);
+        double cx1 = std::min((double)rmask.cols, rx1 - x0 + gap);
+        double cy1 = std::min((double)rmask.rows, ry1 - y0 + gap);
+        setFrame(cx0, cy0, cx1 - cx0, cy1 - cy0, L.origin, L.width, L.height);
         L.documentFound = true;
     } else {
         cv::Rect r = maxRect(rmask);
