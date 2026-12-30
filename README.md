@@ -42,18 +42,37 @@ The server runs the same C++ pipeline as the app, only faster and without the me
 limits of a phone. The app uploads the photos, the server stitches them, the app
 downloads the result.
 
+A ready-made image (linux/amd64) is published for every release. Create a
+`docker-compose.yml`:
+
+```yaml
+services:
+  stitchscan:
+    image: ghcr.io/finn-freitag/stitchscan-server:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      STITCHSCAN_TOKEN: change-me # choose a long random token
+    volumes:
+      - stitchscan-data:/data
+
+volumes:
+  stitchscan-data:
+```
+
+Start it, and later update it, in the same folder:
+
 ```sh
-git clone https://github.com/finn-freitag/StitchScan && cd StitchScan
-docker build -f server/Dockerfile -t stitchscan-server .
-docker run -d --name stitchscan -p 8080:8080 \
-  -e STITCHSCAN_TOKEN=change-me \
-  -v stitchscan-data:/data \
-  stitchscan-server
+docker compose up -d                          # start
+docker compose pull && docker compose up -d   # update
 ```
 
 Put it behind an HTTPS reverse proxy, then enter the URL and token in the app under
 *Settings → Server*. With *Processing: Automatic* the app uses the server when it is
 reachable and the phone otherwise.
+
+These variables can be set under `environment`:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -101,7 +120,12 @@ The manifest lists the photos: `{"images": [{"path": "001.jpg", "focal35": 26}, 
 the NDK and OpenCV from Maven). `gradle assembleRelease` in `android/`; CI builds signed
 APKs on every push and publishes releases for `v*` tags.
 
-**Server image**: see [above](#processing-on-your-own-server-optional).
+**Server image**: only needed for your own changes, otherwise use the
+[published image](#processing-on-your-own-server-optional).
+
+```sh
+docker build -f server/Dockerfile -t stitchscan-server .
+```
 
 ## Tests
 
